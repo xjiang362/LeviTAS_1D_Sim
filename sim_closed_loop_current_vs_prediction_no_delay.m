@@ -27,9 +27,15 @@ for i = 1:2
     fprintf('\n===== %s estimator =====\n', est{i});
     fprintf('K1 = %s,  K2 = %.6e,  L = %s\n', ...
         mat2str(ctrl.K1, 6), ctrl.K_sigma, mat2str(ctrl.Lc.', 6));
-    fprintf('eig(Acl) = %s\n', mat2str(e.', 4));
+    fprintf('eig(Acl), z = %s\n', mat2str(e.', 4));
     fprintf('|z|      = %s\n', mat2str(abs(e.'), 4));
     fprintf('Hz       = %s\n', mat2str(abs(log(e.')) / (2*pi*T), 4));
+
+    % ---- stability margins, loop broken at the plant input
+    [GM, PM, f_pm, e_loop] = loop_margins_naive(ctrl);
+    fprintf('closed loop used for margins, z = %s\n', mat2str(sort(e_loop).', 4));
+    fprintf('gain range [%.3f %.3f],  PM = %.1f deg at %.1f Hz\n', ...
+        max([GM(GM < 1), 0]), min([GM(GM > 1), Inf]), PM, f_pm);
 
     % ---- nonlinear simulation
     rng(0);                                        % same noise for both
@@ -65,3 +71,32 @@ for i = 1:2, stairs(t*1e3, R{i}.V, 'LineWidth', 1.2); hold on; end
 yline(dtn.V0, ':', 'V_0 (design)');
 ylabel('V (V)'); xlabel('t (ms)'); grid on;
 legend(est, 'Location', 'best');
+
+% ---------------------------------------------------------------------
+function [GM, PM, f_pm, e_loop] = loop_margins_naive(ctrl)
+%LOOP_MARGINS_NAIVE Margins of the naive design on the delay-free plant,
+%   loop broken at the plant input. Controller states [xbar; sigma], written
+%   from controller_step_naive (saturation ignored, r = 0).
+AD = ctrl.Ad;  BD = ctrl.Bd;  CD = ctrl.Cd;  T = ctrl.T;
+L  = ctrl.Lc;  K1 = ctrl.K1;  K2 = ctrl.K_sigma;
+n  = size(AD, 1);
+if strcmp(ctrl.estimator, 'current')
+    % xhat = (I - L CD) xbar + L y,  xbar+ = AD xhat + BD u
+    E  = eye(n) - L*CD;
+    Cu = [-K1*E, -K2];   Du = -K1*L;
+    Ac = [AD*E + BD*Cu(1:n), BD*Cu(n+1); zeros(1, n), 1];
+    Bc = [AD*L + BD*Du; T];
+else
+    % xhat = xbar,  xbar+ = AD xbar + BD u + L (y - CD xbar)
+    Cu = [-K1, -K2];     Du = 0;
+    Ac = [AD - L*CD + BD*Cu(1:n), BD*Cu(n+1); zeros(1, n), 1];
+    Bc = [L; T];
+end
+Kc = ss(Ac, Bc, Cu, Du, T);              % y -> u
+P  = ss(AD, BD, CD, 0, T);               % u -> y
+m  = allmargin(-Kc * P);                 % negative-feedback loop gain
+GM = m.GainMargin;
+[PM, i] = min(abs(m.PhaseMargin));
+f_pm = m.PMFrequency(i) / (2*pi);
+e_loop = eig(feedback(P, Kc, +1));       % closed-loop eigenvalues (z-plane)
+end
