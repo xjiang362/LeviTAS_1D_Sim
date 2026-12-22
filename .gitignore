@@ -1,0 +1,9 @@
+# MATLAB
+*.asv
+*.m~
+*.mex*
+slprj/
+*.slxc
+# OS
+Thumbs.db
+.DS_Store
